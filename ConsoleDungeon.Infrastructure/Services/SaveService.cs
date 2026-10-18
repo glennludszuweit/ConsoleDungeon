@@ -6,11 +6,17 @@ namespace ConsoleDungeon.Infrastructure.Services
 {
     public class SaveService : ISaveService
     {
+        private static readonly string SavePath = Path.Combine(AppContext.BaseDirectory, "Data", "save-game.json");
         private readonly Player _player;
 
         public SaveService(Player player)
         {
             _player = player;
+        }
+
+        public bool HasSaveGame()
+        {
+            return File.Exists(SavePath);
         }
 
         public void SaveGame(Player player)
@@ -23,9 +29,9 @@ namespace ConsoleDungeon.Infrastructure.Services
         {
             try
             {
-                if (File.Exists("Data/save-game.json"))
+                if (HasSaveGame())
                 {
-                    string json = File.ReadAllText("Data/save-game.json");
+                    string json = File.ReadAllText(SavePath);
                     var loadedPlayer = JsonSerializer.Deserialize<Player>(json);
 
                     if (loadedPlayer != null)

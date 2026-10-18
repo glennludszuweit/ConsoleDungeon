@@ -6,6 +6,7 @@ namespace ConsoleDungeon.Infrastructure.Services
 {
     public class DungeonLoader : IDungeonLoader
     {
+        private static readonly string DataDirectory = Path.Combine(AppContext.BaseDirectory, "Data");
         private List<Enemy> _allEnemies = [];
         private List<Room> _allRooms = [];
 
@@ -14,7 +15,7 @@ namespace ConsoleDungeon.Infrastructure.Services
             LoadData();
         }
 
-        public async void LoadData()
+        public void LoadData()
         {
             var options = new JsonSerializerOptions
             {
@@ -23,15 +24,17 @@ namespace ConsoleDungeon.Infrastructure.Services
 
             try
             {
-                if (File.Exists("Data/enemies.json"))
+                string enemiesPath = Path.Combine(DataDirectory, "enemies.json");
+                if (File.Exists(enemiesPath))
                 {
-                    string json = File.ReadAllText("Data/enemies.json");
+                    string json = File.ReadAllText(enemiesPath);
                     _allEnemies = JsonSerializer.Deserialize<List<Enemy>>(json, options) ?? [];
                 }
 
-                if (File.Exists("Data/rooms.json"))
+                string roomsPath = Path.Combine(DataDirectory, "rooms.json");
+                if (File.Exists(roomsPath))
                 {
-                    string json = File.ReadAllText("Data/rooms.json");
+                    string json = File.ReadAllText(roomsPath);
                     _allRooms = JsonSerializer.Deserialize<List<Room>>(json, options) ?? [];
                 }
             }

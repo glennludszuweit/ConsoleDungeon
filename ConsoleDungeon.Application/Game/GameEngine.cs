@@ -49,7 +49,7 @@ namespace ConsoleDungeon.Application.Game
 
         private void LoadOrNewGame()
         {
-            if (File.Exists("Data/save-game.json"))
+            if (_saveService.HasSaveGame())
             {
                 Console.Write("Saved game detected! Would you like to load your previous adventure (y/N)? ");
                 var loadGame = Console.ReadLine() ?? "N";
