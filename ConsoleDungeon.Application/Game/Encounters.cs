@@ -1,156 +1,153 @@
+using ConsoleDungeon.Application.Interfaces;
 using ConsoleDungeon.Domain.Models;
 
 namespace ConsoleDungeon.Application.Game
 {
     public class Encounters
     {
-        private readonly Player _player;
-        private readonly Random _random = new();
+        private const int PotionHealAmount = 5;
+        private const double DefendDamageMultiplier = 0.50; // Defending halves the enemy's hit
 
-        public Encounters(Player player)
+        private readonly Player _player;
+        private readonly IGameUI _ui;
+        private readonly Random _random;
+
+        // random is optional so tests can pass a seeded one; DI uses the default
+        public Encounters(Player player, IGameUI ui, Random? random = null)
         {
             _player = player;
+            _ui = ui;
+            _random = random ?? new Random();
         }
 
-        public bool Combat(bool random, string name, int power, int health)
+        // Fights one enemy. The enemy object is not modified, so templates loaded
+        // from JSON can be passed in directly.
+        public CombatResult Combat(Enemy enemy)
         {
-            string n = name;
-            int p = power;
-            int h = health;
+            int enemyHealth = enemy.Health;
 
-            while (h > 0 && _player.Health > 0)
+            while (enemyHealth > 0 && _player.Health > 0)
             {
-                Console.Clear();
-                Console.WriteLine($"Enemy: {n} | Health: {h} | Power: {p}");
-                Console.WriteLine($"Hero:  {_player.Name} | Health: {_player.Health} | Armor: {_player.ArmorValue}");
-                Console.WriteLine();
+                _ui.Clear();
+                _ui.WriteLine($"Enemy: {enemy.Name} | Health: {enemyHealth} | Power: {enemy.Power}");
+                _ui.WriteLine($"Hero:  {_player.Name} | Health: {_player.Health}/{_player.MaxHealth} | Armor: {_player.ArmorValue}");
+                _ui.WriteLine();
 
-                Console.WriteLine("================================================");
-                Console.WriteLine("| (A) Attack - (D) Defend - (R) Run - (H) Heal |");
-                Console.WriteLine("================================================");
-                Console.WriteLine($"Potions: {_player.Potion} | Coins: {_player.Coins}");
+                _ui.WriteLine("================================================");
+                _ui.WriteLine("| (A) Attack - (D) Defend - (R) Run - (H) Heal |");
+                _ui.WriteLine("================================================");
+                _ui.WriteLine($"Potions: {_player.Potion} | Coins: {_player.Coins}");
 
-                Console.Write("> ");
-                string? input = Console.ReadLine()?.ToUpper();
+                _ui.Write("> ");
+                string? input = _ui.ReadLine()?.Trim().ToUpperInvariant();
 
                 bool playerActed = true;
-                bool isDefending = false; // Track if player raised their guard
+                bool isDefending = false;
 
                 switch (input)
                 {
                     case "A":
                         int playerDamage = _player.Damage + _player.WeaponValue + _random.Next(0, 3);
-                        h -= playerDamage;
-                        Console.WriteLine();
-                        Console.WriteLine($"You strike the {n}, dealing {playerDamage} damage!");
+                        enemyHealth -= playerDamage;
+                        _ui.WriteLine();
+                        _ui.WriteLine($"You strike the {enemy.Name}, dealing {playerDamage} damage!");
                         break;
 
                     case "D":
-                        isDefending = true; // Player is defending this turn!
-                        Console.WriteLine();
-                        Console.WriteLine("You raise your guard, bracing yourself for the incoming blow...");
+                        isDefending = true;
+                        _ui.WriteLine();
+                        _ui.WriteLine("You raise your guard, bracing yourself for the incoming blow...");
                         break;
 
                     case "R":
-                        Console.WriteLine();
-                        Console.WriteLine("You successfully escape back up the corridor!");
-                        Console.ReadKey();
-                        return false;
+                        _ui.WriteLine();
+                        _ui.WriteLine("You successfully escape back up the corridor!");
+                        _ui.WaitForKey();
+                        return CombatResult.Fled;
 
                     case "H":
-                        if (_player.Potion > 0)
+                        _ui.WriteLine();
+                        if (_player.IsAtFullHealth)
+                        {
+                            // Don't waste a potion (or the turn) when there's nothing to heal
+                            _ui.WriteLine($"You are already at full health ({_player.MaxHealth})!");
+                            playerActed = false;
+                        }
+                        else if (_player.Potion > 0)
                         {
                             _player.Potion--;
-                            int healAmount = 5;
-                            _player.Health += healAmount;
-                            Console.WriteLine();
-                            Console.WriteLine($"You drink a potion and recover {healAmount} health!");
+                            int healed = _player.Heal(PotionHealAmount);
+                            _ui.WriteLine($"You drink a potion and recover {healed} health! ({_player.Health}/{_player.MaxHealth})");
                         }
                         else
                         {
-                            Console.WriteLine();
-                            Console.WriteLine("You search your pockets... but you are out of potions!");
+                            _ui.WriteLine("You search your pockets... but you are out of potions!");
                             playerActed = false;
                         }
                         break;
 
                     default:
-                        Console.WriteLine();
-                        Console.WriteLine("Invalid choice! Choose (A), (D), (R), or (H).");
+                        _ui.WriteLine();
+                        _ui.WriteLine("Invalid choice! Choose (A), (D), (R), or (H).");
                         playerActed = false;
                         break;
                 }
 
-                // Enemy retaliation phase
-                if (h > 0 && playerActed)
+                if (enemyHealth <= 0)
                 {
-                    int enemyDamage = _random.Next(p, p + 3);
-                    Console.WriteLine();
-
-                    // Apply Defend reduction (10% off enemy damage if defending)
-                    if (isDefending)
-                    {
-                        // Reduce damage by 10% (keeping it as an int, rounded or casted down)
-                        int reducedDamage = (int)(enemyDamage * 0.90);
-                        // Ensure at least 1 damage goes through if enemy power is > 0
-                        if (reducedDamage < 1 && enemyDamage > 0) reducedDamage = 1;
-
-                        Console.WriteLine($"Your defense softens the blow! Enemy damage reduced from {enemyDamage} to {reducedDamage}.");
-                        enemyDamage = reducedDamage;
-                    }
-
-                    // --- ARMOR ABSORPTION LOGIC ---
-                    if (_player.ArmorValue > 0)
-                    {
-                        if (_player.ArmorValue >= enemyDamage)
-                        {
-                            _player.ArmorValue -= enemyDamage;
-                            Console.WriteLine($"Your armor absorbs the full attack! (Armor left: {_player.ArmorValue})");
-                        }
-                        else
-                        {
-                            int leftoverDamage = enemyDamage - _player.ArmorValue;
-                            Console.WriteLine($"Your armor absorbs {_player.ArmorValue} damage before breaking! The remaining {leftoverDamage} damage strikes your flesh.");
-                            _player.ArmorValue = 0;
-                            _player.Health -= leftoverDamage;
-                        }
-                    }
-                    else
-                    {
-                        _player.Health -= enemyDamage;
-                        Console.WriteLine($"The {n} strikes you directly, dealing {enemyDamage} damage to your health!");
-                    }
-                }
-                else if (h <= 0)
-                {
-                    Console.WriteLine();
-                    Console.WriteLine($"With a final gasp, the {n} collapses to the stone floor!");
-
-                    int coinReward = _random.Next(2, 6);
-                    _player.Coins += coinReward;
-                    Console.WriteLine($"You search the remains and find {coinReward} coins.");
-                    Console.WriteLine();
-                    Console.WriteLine("Press any key to continue...");
-                    Console.ReadKey();
-                    return true;
+                    _ui.WriteLine();
+                    _ui.WriteLine($"With a final gasp, the {enemy.Name} collapses to the stone floor!");
+                    // The coin reward is handed out by GameEngine from the enemy's CoinReward
+                    return CombatResult.Won;
                 }
 
-                Console.WriteLine();
-                Console.WriteLine("Press any key to continue...");
-                Console.ReadKey();
+                if (playerActed)
+                {
+                    EnemyAttack(enemy, isDefending);
+                }
+
+                _ui.WriteLine();
+                _ui.WriteLine("Press any key to continue...");
+                _ui.WaitForKey();
             }
 
-            if (_player.Health <= 0)
+            // Player died; GameEngine shows the game over screen
+            return CombatResult.Died;
+        }
+
+        private void EnemyAttack(Enemy enemy, bool isDefending)
+        {
+            int enemyDamage = _random.Next(enemy.Power, enemy.Power + 3);
+            _ui.WriteLine();
+
+            if (isDefending)
             {
-                Console.Clear();
-                Console.WriteLine("================================================");
-                Console.WriteLine("                  YOU HAVE DIED                 ");
-                Console.WriteLine("================================================");
-                Console.WriteLine($"Your journey ends here in the dark, {_player.Name}.");
-                Console.ReadKey();
+                int reducedDamage = (int)(enemyDamage * DefendDamageMultiplier);
+                // Ensure at least 1 damage goes through if enemy power is > 0
+                if (reducedDamage < 1 && enemyDamage > 0) reducedDamage = 1;
+
+                _ui.WriteLine($"Your defense softens the blow! Enemy damage reduced from {enemyDamage} to {reducedDamage}.");
+                enemyDamage = reducedDamage;
             }
 
-            return false;
+            // Armor soaks up damage until it breaks, then the rest hits health
+            if (_player.ArmorValue > 0 && _player.ArmorValue >= enemyDamage)
+            {
+                _player.ArmorValue -= enemyDamage;
+                _ui.WriteLine($"Your armor absorbs the full attack! (Armor left: {_player.ArmorValue})");
+            }
+            else if (_player.ArmorValue > 0)
+            {
+                int leftoverDamage = enemyDamage - _player.ArmorValue;
+                _ui.WriteLine($"Your armor absorbs {_player.ArmorValue} damage before breaking! The remaining {leftoverDamage} damage strikes your flesh.");
+                _player.ArmorValue = 0;
+                _player.Health -= leftoverDamage;
+            }
+            else
+            {
+                _player.Health -= enemyDamage;
+                _ui.WriteLine($"The {enemy.Name} strikes you directly, dealing {enemyDamage} damage to your health!");
+            }
         }
     }
 }

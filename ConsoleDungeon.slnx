@@ -3,4 +3,5 @@
   <Project Path="ConsoleDungeon.Domain/ConsoleDungeon.Domain.csproj" />
   <Project Path="ConsoleDungeon.Infrastructure/ConsoleDungeon.Infrastructure.csproj" />
   <Project Path="ConsoleDungeon.Presentation/ConsoleDungeon.Presentation.csproj" />
+  <Project Path="ConsoleDungeon.Tests/ConsoleDungeon.Tests.csproj" />
 </Solution>

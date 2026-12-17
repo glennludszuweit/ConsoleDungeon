@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ConsoleDungeon.Application\ConsoleDungeon.Application.csproj" />
+    <ProjectReference Include="..\ConsoleDungeon.Infrastructure\ConsoleDungeon.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <!-- The real game data, so tests can check it is valid -->
+  <ItemGroup>
+    <None Include="..\ConsoleDungeon.Presentation\Data\rooms.json" Link="Data\rooms.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ConsoleDungeon.Presentation\Data\enemies.json" Link="Data\enemies.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

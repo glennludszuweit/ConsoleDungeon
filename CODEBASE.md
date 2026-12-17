@@ -1,8 +1,8 @@
 # Console Dungeon 🗡️
 
-**Console Dungeon** is a text-based, terminal-driven dungeon crawler built from scratch in **C#** using a robust **Clean Architecture** pattern. 
+**Console Dungeon** is a text-based, terminal-driven dungeon crawler built from scratch in **C#** using a robust **Clean Architecture** pattern.
 
-This project was developed to showcase a strong command of **core C# fundamentals**, **Object-Oriented Programming (OOP) principles**, and **modern .NET application architecture** (including built-in Dependency Injection and JSON data parsing).
+This project was developed to showcase a strong command of **core C# fundamentals**, **Object-Oriented Programming (OOP) principles**, and **modern .NET application architecture** (including built-in Dependency Injection, JSON data parsing and unit testing).
 
 ---
 
@@ -10,12 +10,13 @@ This project was developed to showcase a strong command of **core C# fundamental
 
 Beyond just being a retro text adventure, this codebase serves as a portfolio piece demonstrating professional software engineering practices in .NET:
 
-* **Clean Architecture & Separation of Concerns:** Strictly decoupled into layers (`Domain`, `Application`, `Infrastructure`, and `Presentation`) ensuring business logic is independent of UI, frameworks, and external data sources.
-* **Modern Dependency Injection (DI):** Uses `Microsoft.Extensions.Hosting` and `Microsoft.Extensions.DependencyInjection` to completely wire up components via constructor injection.
-* **Service Lifetimes (`AddSingleton` vs `AddTransient`):** Implements proper state management by registering core state (like the `Player`) as a `Singleton` while utilizing `Transient` services for transactional gameplay loops.
-* **Control Flow & Game Loops:** Utilizes robust `while` loops for continuous dungeon exploration and clean multi-way `switch` statements to manage player choices, safe-zone economies, and branching narrative paths.
-* **File I/O & Serialization:** Dynamically reads and parses external configuration files (`enemies.json`, `rooms.json`) using `System.Text.Json` within the Infrastructure layer.
-* **Encapsulation & State Mutation:** Employs clean properties and encapsulation to track and modify player metrics such as health points, armor value, weapon damage, inventory potions, and gold.
+* **Clean Architecture & Separation of Concerns:** Strictly decoupled into layers (`Domain`, `Application`, `Infrastructure`, and `Presentation`). The game logic never touches `System.Console` directly: all input and output goes through an `IGameUI` interface, so the same engine could run in a terminal, a browser or a test.
+* **Modern Dependency Injection (DI):** Uses `Microsoft.Extensions.Hosting` and `Microsoft.Extensions.DependencyInjection` to wire up every component via constructor injection.
+* **Service Lifetimes (`AddSingleton` vs `AddTransient`):** Shared state (the `Player`, the loaded dungeon data and the console UI) is registered as a `Singleton`, while stateless services such as the save service and the combat system are `Transient`.
+* **Control Flow & Game Loops:** Uses `while` loops for continuous dungeon exploration and `switch` statements to handle player choices, the safe-zone shop and combat outcomes (`CombatResult.Won`, `Fled`, `Died`).
+* **File I/O & Serialization:** Reads the dungeon (`rooms.json`, `enemies.json`) and saves and loads player progress (`save-game.json`) with `System.Text.Json` in the Infrastructure layer. Missing or empty data files fail with a clear error message instead of a broken game.
+* **Encapsulation & State Mutation:** Uses properties to track and modify player metrics such as health, armor, weapon damage, potions, gold and dungeon progress.
+* **Unit Testing:** An xUnit test project drives full games through a scripted `IGameUI` and in-memory fakes, covering combat, the shop, saving and loading, and the validity of the shipped game data.
 
 ---
 
@@ -24,70 +25,74 @@ Beyond just being a retro text adventure, this codebase serves as a portfolio pi
 ```text
 ConsoleDungeon/
 │
-├── Domain/                      # Core entities and enterprise rules
-│   ├── Models/                  # Player, Enemy, and RoomData entities
-│   └── Interfaces/              # Domain contracts
+├── ConsoleDungeon.Domain/            # Core entities, no dependencies
+│   └── Models/                       # Player, Enemy and Room
 │
-├── Application/                 # Business logic and use cases
-│   ├── GameEngine.cs            # Main game loop and state controller
-│   ├── Encounters.cs            # Combat mechanics and turn processing
-│   └── Services/                # Application-specific logic
+├── ConsoleDungeon.Application/       # Game logic and use cases
+│   ├── Game/
+│   │   ├── GameEngine.cs             # Main game loop, rooms, safe alcove shop
+│   │   ├── Encounters.cs             # Turn-based combat
+│   │   ├── CombatResult.cs           # Won / Fled / Died
+│   │   └── Introduction.cs           # Opening story screens
+│   └── Interfaces/                   # IGameUI, IDungeonLoader, ISaveService
 │
-├── Infrastructure/              # External concerns and data access
-│   ├── Data/                    # External JSON configuration files (enemies.json, rooms.json)
-│   ├── DungeonLoader.cs         # Room loading and generation implementation
-│   └── EnemyLoader.cs           # Enemy JSON parsing stream implementation
+├── ConsoleDungeon.Infrastructure/    # External concerns and data access
+│   └── Services/
+│       ├── DungeonLoader.cs          # Loads rooms.json and enemies.json
+│       └── SaveService.cs            # Saves and loads save-game.json
 │
-└── Presentation/                # Entry point and user interface
-    └── Program.cs               # DI host configuration and app bootstrapper
-
+├── ConsoleDungeon.Presentation/      # Entry point and user interface
+│   ├── Program.cs                    # DI host configuration and app bootstrapper
+│   ├── ConsoleGameUI.cs              # IGameUI implemented with System.Console
+│   └── Data/                         # rooms.json and enemies.json (game content)
+│
+└── ConsoleDungeon.Tests/             # xUnit tests
+    ├── EncountersTests.cs
+    ├── GameEngineTests.cs
+    ├── InfrastructureTests.cs
+    └── Fakes/                        # ScriptedUI, FakeDungeonLoader, FakeSaveService
 ```
+
+The dungeon itself is data-driven: add a room to `rooms.json` and give it enemies in `enemies.json` (matching `RoomLevel`), and the game plays it with no code changes.
 
 ## 🛠️ Tech Stack & Requirements
 
-* **Language:** C# 10+ / .NET 6.0+ (Compatible with latest .NET SDK)
+* **Language:** C# on **.NET 10** (requires the .NET 10 SDK)
 * **Core Libraries & NuGet Packages:**
-  * `Microsoft.Extensions.Hosting` (Handles application hosting infrastructure)
-  * `Microsoft.Extensions.DependencyInjection` (Handles the built-in DI container and service mapping)
-  * `System.Text.Json` (Handles parsing of external room and enemy configuration streams)
+  * `Microsoft.Extensions.Hosting` (application hosting and the built-in DI container)
+  * `System.Text.Json` (parsing room and enemy data, and save games)
+  * `xUnit` (unit tests)
 
 ## 🏃‍♂️ How to Run & Build
 
 ### 1. Run Locally via CLI
-Open your terminal in the root project folder and ensure dependencies are restored:
-```bash
+Open a terminal in the solution root and restore dependencies:
 
+```bash
 dotnet restore
-
 ```
 
-Then run the application directly through the CLI:
+Then run the game:
 
 ```bash
-
-dotnet restore
-
+dotnet run --project ConsoleDungeon.Presentation
 ```
 
-Then run the application directly through the CLI:
+### 2. Run the Tests
 
 ```bash
-
-dotnet run --project ConsoleDungeon/ConsoleDungeon.csproj
-
+dotnet test
 ```
 
-### 2. Build a Standalone Executable (`.exe`)
-To package your game into a self-contained, single-file executable for distribution and portfolio showcasing, run the following command from your solution root:
+### 3. Build a Standalone Executable (`.exe`)
+To package the game into a self-contained, single-file executable, run this from the solution root:
 
 ```bash
-
-dotnet publish ConsoleDungeon/ConsoleDungeon.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true -o ./publish
-
+dotnet publish ConsoleDungeon.Presentation -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./publish
 ```
 
-This will create a dedicated publish folder right in your root directory containing your standalone ConsoleDungeon.exe.
+This creates a `publish` folder containing `ConsoleDungeon.Presentation.exe` and a `Data` folder with `rooms.json` and `enemies.json`. The data files are copied automatically, but they must stay in a `Data` folder next to the `.exe`, so share the whole `publish` folder (for example zipped in a GitHub Release). The `publish` folder is ignored by git.
 
-"Important Deployment Note: Because single-file publishing compiles your C# code into the binary while leaving external data loose, ensure your Data/ folder (containing your rooms.json and enemies.json configuration files) is placed directly alongside the .exe inside the publish folder so the application can load game assets properly at runtime!"
+Save games are written to `Data/save-game.json` next to the executable and are also ignored by git.
 
 Created as a demonstration of foundational and intermediate C# engineering capabilities.

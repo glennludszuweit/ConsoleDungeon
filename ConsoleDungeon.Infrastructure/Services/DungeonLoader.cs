@@ -6,12 +6,16 @@ namespace ConsoleDungeon.Infrastructure.Services
 {
     public class DungeonLoader : IDungeonLoader
     {
-        private static readonly string DataDirectory = Path.Combine(AppContext.BaseDirectory, "Data");
+        private static readonly string DefaultDataDirectory = Path.Combine(AppContext.BaseDirectory, "Data");
+
+        private readonly string _dataDirectory;
         private List<Enemy> _allEnemies = [];
         private List<Room> _allRooms = [];
 
-        public DungeonLoader()
+        // dataDirectory is optional so tests can point at their own files; DI uses the default
+        public DungeonLoader(string? dataDirectory = null)
         {
+            _dataDirectory = dataDirectory ?? DefaultDataDirectory;
             LoadData();
         }
 
@@ -22,26 +26,29 @@ namespace ConsoleDungeon.Infrastructure.Services
                 PropertyNameCaseInsensitive = true
             };
 
-            try
-            {
-                string enemiesPath = Path.Combine(DataDirectory, "enemies.json");
-                if (File.Exists(enemiesPath))
-                {
-                    string json = File.ReadAllText(enemiesPath);
-                    _allEnemies = JsonSerializer.Deserialize<List<Enemy>>(json, options) ?? [];
-                }
+            // Without rooms and enemies there is no game, so fail loudly instead of
+            // continuing with empty lists (which used to skip straight to victory).
+            _allEnemies = LoadList<Enemy>("enemies.json", options);
+            _allRooms = LoadList<Room>("rooms.json", options);
+        }
 
-                string roomsPath = Path.Combine(DataDirectory, "rooms.json");
-                if (File.Exists(roomsPath))
-                {
-                    string json = File.ReadAllText(roomsPath);
-                    _allRooms = JsonSerializer.Deserialize<List<Room>>(json, options) ?? [];
-                }
-            }
-            catch (Exception ex)
+        public int RoomCount => _allRooms.Count;
+
+        private List<T> LoadList<T>(string fileName, JsonSerializerOptions options)
+        {
+            string path = Path.Combine(_dataDirectory, fileName);
+            if (!File.Exists(path))
             {
-                Console.WriteLine($"Error loading JSON files: {ex.Message}");
+                throw new FileNotFoundException($"Game data file not found: {path}", path);
             }
+
+            var items = JsonSerializer.Deserialize<List<T>>(File.ReadAllText(path), options);
+            if (items == null || items.Count == 0)
+            {
+                throw new InvalidDataException($"Game data file is empty: {path}");
+            }
+
+            return items;
         }
 
         public List<Enemy> GetEnemiesForRoom(int roomNumber)

@@ -7,38 +7,60 @@ namespace ConsoleDungeon.Application.Game
     {
         private readonly Player _player;
         private readonly Encounters _encounters;
+        private readonly Introduction _introduction;
         private readonly IDungeonLoader _dungeonLoader;
         private readonly ISaveService _saveService;
+        private readonly IGameUI _ui;
 
-        public GameEngine(Player player, Encounters encounters, IDungeonLoader dungeonLoader, ISaveService saveService)
+        public GameEngine(
+            Player player,
+            Encounters encounters,
+            Introduction introduction,
+            IDungeonLoader dungeonLoader,
+            ISaveService saveService,
+            IGameUI ui)
         {
             _player = player;
             _encounters = encounters;
+            _introduction = introduction;
             _dungeonLoader = dungeonLoader;
             _saveService = saveService;
+            _ui = ui;
         }
 
         public void Run()
         {
-            LoadOrNewGame();
-            RunIntroSequence();
+            bool loadedSave = LoadOrNewGame();
 
-            // Loop through all 5 rooms defined in rooms.json
-            for (int roomNum = 1; roomNum <= 5; roomNum++)
+            // A loaded game has already seen the intro
+            if (!loadedSave)
             {
-                var roomInfo = _dungeonLoader.GetRoomData(roomNum);
-                if (roomInfo == null) break;
+                _introduction.IntroMessage(_player.Name);
+                _introduction.FirstEncounter();
+            }
+
+            int roomCount = _dungeonLoader.RoomCount;
+
+            // Start from the saved room (1 for a new game) and play every room in rooms.json
+            for (int roomNum = _player.CurrentRoom; roomNum <= roomCount; roomNum++)
+            {
+                var roomInfo = _dungeonLoader.GetRoomData(roomNum)
+                    ?? throw new InvalidDataException($"rooms.json has no room number {roomNum}.");
 
                 bool roomCleared = PlayRoom(roomInfo);
 
-                if (!roomCleared || _player.Health <= 0)
+                if (!roomCleared)
                 {
                     DisplayGameOver();
                     return;
                 }
 
+                // Room done: progress now points at the first enemy of the next room
+                _player.CurrentRoom = roomNum + 1;
+                _player.CurrentEnemyIndex = 0;
+
                 // Show transition story if not the final room
-                if (roomNum < 5 && !string.IsNullOrEmpty(roomInfo.TransitionStory))
+                if (roomNum < roomCount && !string.IsNullOrEmpty(roomInfo.TransitionStory))
                 {
                     DisplayTransition(roomInfo.TransitionStory);
                 }
@@ -47,90 +69,87 @@ namespace ConsoleDungeon.Application.Game
             DisplayGameVictory();
         }
 
-        private void LoadOrNewGame()
+        // Returns true when a saved game was loaded
+        private bool LoadOrNewGame()
         {
             if (_saveService.HasSaveGame())
             {
-                Console.Write("Saved game detected! Would you like to load your previous adventure (y/N)? ");
-                var loadGame = Console.ReadLine() ?? "N";
+                _ui.Write("Saved game detected! Would you like to load your previous adventure (y/N)? ");
+                var loadGame = _ui.ReadLine() ?? "N";
 
-                if (loadGame.Equals("Y", StringComparison.CurrentCultureIgnoreCase))
+                if (loadGame.Trim().Equals("Y", StringComparison.OrdinalIgnoreCase))
                 {
-                    _saveService.LoadGame();
-                }
-                else
-                {
-                    SetupPlayer();
+                    if (_saveService.LoadGame())
+                    {
+                        return true;
+                    }
+
+                    _ui.WriteLine("The save file could not be read. Starting a new adventure instead.");
+                    _ui.WaitForKey();
                 }
             }
-            else
-            {
-                SetupPlayer();
-            }
+
+            SetupPlayer();
+            return false;
         }
 
         private void SetupPlayer()
         {
-            Console.Clear();
-            Console.WriteLine("Console Dungeon!");
-            Console.WriteLine("----------------");
-            Console.Write("Enter your Name: ");
-            _player.Name = Console.ReadLine() ?? "Adventurer";
+            _ui.Clear();
+            _ui.WriteLine("Console Dungeon!");
+            _ui.WriteLine("----------------");
+            _ui.Write("Enter your Name: ");
+
+            // Pressing Enter gives an empty string, not null
+            string? name = _ui.ReadLine();
+            _player.Name = string.IsNullOrWhiteSpace(name) ? "Adventurer" : name.Trim();
         }
 
-        private void RunIntroSequence()
-        {
-            Introduction.IntroMessage(_player.Name);
-            Introduction.FirstEncounter();
-        }
-
+        // Returns false if the player dies in this room
         private bool PlayRoom(Room room)
         {
             List<Enemy> roomEnemies = _dungeonLoader.GetEnemiesForRoom(room.RoomNumber);
 
-            Console.Clear();
-            Console.WriteLine("==========================================");
-            Console.WriteLine($"       ROOM {room.RoomNumber}: {room.Title.ToUpper()}       ");
-            Console.WriteLine("==========================================");
-            Console.WriteLine(room.Theme);
-            Console.WriteLine();
-            Console.WriteLine($"There are {roomEnemies.Count} foul creatures waiting in the dark here...");
-            Console.WriteLine("Press any key to face them!");
-            Console.ReadKey();
+            // A loaded game may resume part-way through the room
+            int enemyIndex = _player.CurrentEnemyIndex;
+            int remaining = roomEnemies.Count - enemyIndex;
 
-            // Use a while loop instead of foreach so we can control index tracking if we run away
-            int enemyIndex = 0;
+            _ui.Clear();
+            _ui.WriteLine("==========================================");
+            _ui.WriteLine($"       ROOM {room.RoomNumber}: {room.Title.ToUpper()}       ");
+            _ui.WriteLine("==========================================");
+            _ui.WriteLine(room.Theme);
+            _ui.WriteLine();
+            _ui.WriteLine($"There are {remaining} foul creatures waiting in the dark here...");
+            _ui.WriteLine("Press any key to face them!");
+            _ui.WaitForKey();
+
+            // A while loop instead of foreach, so running away re-fights the same enemy
             while (enemyIndex < roomEnemies.Count)
             {
-                if (_player.Health <= 0) return false;
+                // Keep progress up to date so saving in the Safe Alcove resumes at this enemy
+                _player.CurrentRoom = room.RoomNumber;
+                _player.CurrentEnemyIndex = enemyIndex;
 
                 var enemy = roomEnemies[enemyIndex];
-                Enemy currentFoe = new Enemy
+
+                switch (_encounters.Combat(enemy))
                 {
-                    Name = enemy.Name,
-                    Power = enemy.Power,
-                    Health = enemy.Health,
-                    CoinReward = enemy.CoinReward
-                };
+                    case CombatResult.Died:
+                        return false;
 
-                bool won = _encounters.Combat(false, currentFoe.Name, currentFoe.Power, currentFoe.Health);
+                    case CombatResult.Fled:
+                        SafeHallway();
+                        continue;
 
-                if (_player.Health <= 0) return false;
-
-                if (!won)
-                {
-                    // --- RETREAT TO THE SAFE HALLWAY ---
-                    SafeHallway();
-                    // Loop stays on the same enemyIndex, so they re-fight the same foe!
-                    continue;
+                    case CombatResult.Won:
+                        _player.Coins += enemy.CoinReward;
+                        _ui.WriteLine($"\nYou searched the fallen {enemy.Name} and collected {enemy.CoinReward} coins!");
+                        _ui.WriteLine("Press any key to steel yourself for the next threat...");
+                        _ui.WaitForKey();
+                        enemyIndex++;
+                        break;
                 }
-
-                _player.Coins += currentFoe.CoinReward;
-                Console.WriteLine($"\nYou searched the fallen {currentFoe.Name} and collected {currentFoe.CoinReward} coins!");
-                Console.WriteLine("Press any key to steel yourself for the next threat...");
-                Console.ReadKey();
-
-                enemyIndex++; // Move to the next enemy in the room
             }
 
             return true;
@@ -140,136 +159,128 @@ namespace ConsoleDungeon.Application.Game
         {
             while (true)
             {
-                Console.Clear();
-                Console.WriteLine("==========================================");
-                Console.WriteLine("           THE SAFE ALCOVE                ");
-                Console.WriteLine("==========================================");
-                Console.WriteLine("You catch your breath in a quiet, shadowy nook.");
-                Console.WriteLine("A wandering merchant's stall and a warm hearth await you.");
-                Console.WriteLine();
-                Console.WriteLine($"Hero: {_player.Name}");
-                Console.WriteLine($"Health: {_player.Health} | Armor: {_player.ArmorValue} | Damage: {_player.Damage}");
-                Console.WriteLine($"Coins:  {_player.Coins}  | Potions: {_player.Potion}");
-                Console.WriteLine("------------------------------------------");
-                Console.WriteLine(" (1) Rest and Heal      (Cost: 15 Coins -> +25 HP)");
-                Console.WriteLine(" (2) Buy a Potion       (Cost: 10 Coins -> +1 Potion)");
-                Console.WriteLine(" (3) Sharpen Weapon     (Cost: 25 Coins -> +2 Damage)");
-                Console.WriteLine(" (4) Reinforce Armor    (Cost: 20 Coins -> +5 Armor)");
-                Console.WriteLine(" (5) Return to Dungeon Fight");
-                Console.WriteLine(" (6) Save Game");
-                Console.WriteLine("==========================================");
-                Console.Write("> ");
+                _ui.Clear();
+                _ui.WriteLine("==========================================");
+                _ui.WriteLine("           THE SAFE ALCOVE                ");
+                _ui.WriteLine("==========================================");
+                _ui.WriteLine("You catch your breath in a quiet, shadowy nook.");
+                _ui.WriteLine("A wandering merchant's stall and a warm hearth await you.");
+                _ui.WriteLine();
+                _ui.WriteLine($"Hero: {_player.Name}");
+                _ui.WriteLine($"Health: {_player.Health}/{_player.MaxHealth} | Armor: {_player.ArmorValue} | Damage: {_player.Damage}");
+                _ui.WriteLine($"Coins:  {_player.Coins}  | Potions: {_player.Potion}");
+                _ui.WriteLine("------------------------------------------");
+                _ui.WriteLine($" (1) Rest and Heal      (Cost: 15 Coins -> up to +25 HP, max {_player.MaxHealth})");
+                _ui.WriteLine(" (2) Buy a Potion       (Cost: 10 Coins -> +1 Potion)");
+                _ui.WriteLine(" (3) Sharpen Weapon     (Cost: 25 Coins -> +2 Damage)");
+                _ui.WriteLine(" (4) Reinforce Armor    (Cost: 20 Coins -> +5 Armor)");
+                _ui.WriteLine(" (5) Return to Dungeon Fight");
+                _ui.WriteLine(" (6) Save Game");
+                _ui.WriteLine("==========================================");
+                _ui.Write("> ");
 
-                string? input = Console.ReadLine();
+                switch (_ui.ReadLine()?.Trim())
+                {
+                    case "1":
+                        if (_player.IsAtFullHealth)
+                        {
+                            // Don't charge for a rest that heals nothing
+                            _ui.WriteLine($"\nYou are already at full health ({_player.MaxHealth}). Save your coins!");
+                            _ui.WaitForKey();
+                            break;
+                        }
 
-                if (input == "1")
-                {
-                    if (_player.Coins >= 15)
-                    {
-                        _player.Coins -= 15;
-                        _player.Health += 25;
-                        Console.WriteLine("\nYou tend to your wounds by the warm hearth (+25 Health).");
-                    }
-                    else
-                    {
-                        Console.WriteLine("\nYou don't have enough coins! (Needs 15)");
-                    }
-                    Console.ReadKey();
-                }
-                else if (input == "2")
-                {
-                    if (_player.Coins >= 10)
-                    {
-                        _player.Coins -= 10;
-                        _player.Potion++;
-                        Console.WriteLine("\nYou purchase a bubbling glass vial of red liquid (+1 Potion).");
-                    }
-                    else
-                    {
-                        Console.WriteLine("\nYou don't have enough coins to buy a potion! (Needs 10)");
-                    }
-                    Console.ReadKey();
-                }
-                else if (input == "3")
-                {
-                    if (_player.Coins >= 25)
-                    {
-                        _player.Coins -= 25;
-                        _player.Damage += 2;
-                        Console.WriteLine($"\nYou grind your weapon against the whetstone. It gleams with lethal intent! (Damage is now {_player.Damage})");
-                    }
-                    else
-                    {
-                        Console.WriteLine("\nYou don't have enough coins to upgrade your weapon! (Needs 25)");
-                    }
-                    Console.ReadKey();
-                }
-                else if (input == "4")
-                {
-                    if (_player.Coins >= 20)
-                    {
-                        _player.Coins -= 20;
-                        _player.ArmorValue += 5;
-                        Console.WriteLine($"\nYou rivet thick plates onto your gear. You feel much safer! (Armor is now {_player.ArmorValue})");
-                    }
-                    else
-                    {
-                        Console.WriteLine("\nYou don't have enough coins to reinforce your armor! (Needs 20)");
-                    }
-                    Console.ReadKey();
-                }
-                else if (input == "5")
-                {
-                    Console.WriteLine("\nYou grip your weapon tightly and head back toward the danger...");
-                    Console.ReadKey();
-                    break; // Exit the safe hallway loop and go back to combat
-                }
-                else if (input == "6")
-                {
-                    _saveService.SaveGame(_player);
-                    Console.WriteLine("\nProgress successfuly saved!");
-                    Console.ReadKey();
-                }
-                else
-                {
-                    Console.WriteLine("\nInvalid choice. Choose 1 through 5.");
-                    Console.ReadKey();
+                        int healed = 0;
+                        Buy(15, () => healed = _player.Heal(25),
+                            () => $"You tend to your wounds by the warm hearth (+{healed} Health, now {_player.Health}/{_player.MaxHealth}).",
+                            "You don't have enough coins! (Needs 15)");
+                        break;
+
+                    case "2":
+                        Buy(10, () => _player.Potion++,
+                            () => "You purchase a bubbling glass vial of red liquid (+1 Potion).",
+                            "You don't have enough coins to buy a potion! (Needs 10)");
+                        break;
+
+                    case "3":
+                        Buy(25, () => _player.Damage += 2,
+                            () => $"You grind your weapon against the whetstone. It gleams with lethal intent! (Damage is now {_player.Damage})",
+                            "You don't have enough coins to upgrade your weapon! (Needs 25)");
+                        break;
+
+                    case "4":
+                        Buy(20, () => _player.ArmorValue += 5,
+                            () => $"You rivet thick plates onto your gear. You feel much safer! (Armor is now {_player.ArmorValue})",
+                            "You don't have enough coins to reinforce your armor! (Needs 20)");
+                        break;
+
+                    case "5":
+                        _ui.WriteLine("\nYou grip your weapon tightly and head back toward the danger...");
+                        _ui.WaitForKey();
+                        return; // Back to combat
+
+                    case "6":
+                        _saveService.SaveGame(_player);
+                        _ui.WriteLine("\nProgress successfully saved!");
+                        _ui.WaitForKey();
+                        break;
+
+                    default:
+                        _ui.WriteLine("\nInvalid choice. Choose 1 through 6.");
+                        _ui.WaitForKey();
+                        break;
                 }
             }
         }
 
+        // successMessage is a function so it can show stats after the upgrade is applied
+        private void Buy(int cost, Action apply, Func<string> successMessage, string tooPoorMessage)
+        {
+            if (_player.Coins >= cost)
+            {
+                _player.Coins -= cost;
+                apply();
+                _ui.WriteLine($"\n{successMessage()}");
+            }
+            else
+            {
+                _ui.WriteLine($"\n{tooPoorMessage}");
+            }
+            _ui.WaitForKey();
+        }
+
         private void DisplayTransition(string storyText)
         {
-            Console.Clear();
-            Console.WriteLine("==========================================");
-            Console.WriteLine("            DEEPER INTO THE DARK          ");
-            Console.WriteLine("==========================================");
-            Console.WriteLine();
-            Console.WriteLine(storyText);
-            Console.WriteLine();
-            Console.WriteLine("Press any key to push onward...");
-            Console.ReadKey();
+            _ui.Clear();
+            _ui.WriteLine("==========================================");
+            _ui.WriteLine("            DEEPER INTO THE DARK          ");
+            _ui.WriteLine("==========================================");
+            _ui.WriteLine();
+            _ui.WriteLine(storyText);
+            _ui.WriteLine();
+            _ui.WriteLine("Press any key to push onward...");
+            _ui.WaitForKey();
         }
 
         private void DisplayGameOver()
         {
-            Console.Clear();
-            Console.WriteLine("================================================");
-            Console.WriteLine("                  YOU HAVE DIED                 ");
-            Console.WriteLine("================================================");
-            Console.WriteLine($"Your journey ends here in the dark, {_player.Name}.");
-            Console.ReadKey();
+            _ui.Clear();
+            _ui.WriteLine("================================================");
+            _ui.WriteLine("                  YOU HAVE DIED                 ");
+            _ui.WriteLine("================================================");
+            _ui.WriteLine($"Your journey ends here in the dark, {_player.Name}.");
+            _ui.WaitForKey();
         }
 
         private void DisplayGameVictory()
         {
-            Console.Clear();
-            Console.WriteLine("================================================");
-            Console.WriteLine("                 VICTORY!                       ");
-            Console.WriteLine("================================================");
-            Console.WriteLine($"The Dungeon Lord falls! Silence blankets the corridors.");
-            Console.WriteLine($"You emerge into the sunlight carrying {_player.Coins} coins, a true hero, {_player.Name}!");
-            Console.ReadKey();
+            _ui.Clear();
+            _ui.WriteLine("================================================");
+            _ui.WriteLine("                 VICTORY!                       ");
+            _ui.WriteLine("================================================");
+            _ui.WriteLine("The Dungeon Lord falls! Silence blankets the corridors.");
+            _ui.WriteLine($"You emerge into the sunlight carrying {_player.Coins} coins, a true hero, {_player.Name}!");
+            _ui.WaitForKey();
         }
     }
 }

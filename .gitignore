@@ -30,3 +30,9 @@ ehthumbs.db
 Thumbs.db
 desktop.ini
 $RECYCLE.BIN/
+
+## Build output from dotnet publish (share the .exe through a GitHub Release instead)
+[Pp]ublish/
+
+## Player save files
+save-game.json
