@@ -27,7 +27,7 @@ try
     var gameEngine = host.Services.GetRequiredService<GameEngine>();
     gameEngine.Run();
 }
-catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)
 {
     // Missing or broken files in the Data folder
     Console.WriteLine($"Could not load the game data: {ex.Message}");
